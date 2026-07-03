@@ -20,8 +20,8 @@ Options:
   -adapter <index>   AMD adapter index to operate on (default: first accessible)
 
 The override is the driver registry value UMD\FsrOvrDLLPath, written through
-the AMD Display Library (ADL) so the driver is notified. "disable" resets the
-override to the driver's default amdxcffx64.dll.
+the AMD Display Library (ADL) rather than by hand-editing the registry.
+"disable" resets the override to the driver's default amdxcffx64.dll.
 
 Reading/writing HKLM driver settings requires running as administrator.
 `

@@ -10,9 +10,11 @@ required (works with the "Driver Only" install type).
 The FSR 4 override is the driver registry value `UMD\FsrOvrDLLPath`, which tells
 the AMD driver to load a specific `amdxcffx64.dll` (the FSR model library)
 instead of its bundled default. gofsr4 writes that value **through ADL**
-(`ADL2_Adapter_RegValueString_Set`) so the driver is notified, and reads it back
-directly from `HKLM\System\CurrentControlSet\Control\Class\<gpu>\UMD` (ADL's
-string getter is unreliable across driver versions).
+(`ADL2_Adapter_RegValueString_Set`) — i.e. via the driver rather than by
+hand-editing the registry — and reads it back directly from
+`HKLM\System\CurrentControlSet\Control\Class\<gpu>\UMD` (ADL's string getter is
+unreliable across driver versions). The override takes effect for games launched
+afterwards; a running game (or the driver) may need to be restarted.
 
 ## Usage
 

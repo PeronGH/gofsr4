@@ -5,7 +5,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -14,7 +13,7 @@ import (
 const (
 	adlOK                 = 0
 	adlRegDeviceFunction1 = 0x00000001
-	amdVendorID           = 0x1002
+	amdVendorID           = 1002 // ADL reports AMD's vendor ID as decimal 1002, not PCI 0x1002
 	driverPathBufferSize  = 260
 	allAdapters           = uintptr(0xFFFFFFFF) // ADL2_Adapter_AdapterInfoX3_Get reads -1 as "all adapters"
 )
@@ -147,6 +146,7 @@ func (a *adl) adapters() ([]adapter, error) {
 	// duration of this synchronous read and copy fields out before returning.
 	infos := unsafe.Slice(list, count)
 	var out []adapter
+	seen := make(map[string]bool)
 	for i := int32(0); i < count; i++ {
 		ai := &infos[i]
 		if ai.VendorID != amdVendorID {
@@ -155,14 +155,22 @@ func (a *adl) adapters() ([]adapter, error) {
 		if !a.adapterAccessible(ai.AdapterIndex) {
 			continue
 		}
-		name := cstr(ai.AdapterName[:])
+		// One physical GPU can surface under two ADL index handles; dedupe by
+		// PNP string so each GPU is listed once (matches the reference).
+		if pnp := windows.ByteSliceToString(ai.PNPString[:]); pnp != "" {
+			if seen[pnp] {
+				continue
+			}
+			seen[pnp] = true
+		}
+		name := windows.ByteSliceToString(ai.AdapterName[:])
 		if name == "" {
-			name = cstr(ai.DisplayName[:])
+			name = windows.ByteSliceToString(ai.DisplayName[:])
 		}
 		out = append(out, adapter{
 			Index:        ai.AdapterIndex,
 			Name:         name,
-			RegistryPath: cstr(ai.DriverPathExt[:]),
+			RegistryPath: windows.ByteSliceToString(ai.DriverPathExt[:]),
 		})
 	}
 	return out, nil
@@ -182,16 +190,19 @@ func (a *adl) driverDirectory(idx int32) (string, error) {
 	if r != adlOK {
 		return "", fmt.Errorf("ADL2_Driver_Path_Get failed: ADL error %d", int32(r))
 	}
-	return cstr(buf[:]), nil
+	return windows.ByteSliceToString(buf[:]), nil
 }
 
 // setRegistryString writes a driver registry value via ADL
 // (ADL2_Adapter_RegValueString_Set), routing through the driver so it is
 // notified of the change rather than hand-editing the registry.
 func (a *adl) setRegistryString(idx int32, subKey, name, value string) error {
-	w := windows.StringToUTF16(value)
-	if len(w) < 1 {
-		return errors.New("empty value")
+	if value == "" {
+		return errors.New("empty registry value")
+	}
+	w, err := windows.UTF16FromString(value)
+	if err != nil {
+		return fmt.Errorf("encode registry value: %w", err)
 	}
 	// ADL expects the byte size of the UTF-16 content excluding the null
 	// terminator, matching the reference: keyValue.size() * sizeof(WCHAR).
@@ -213,23 +224,6 @@ func (a *adl) setRegistryString(idx int32, subKey, name, value string) error {
 		return fmt.Errorf("ADL2_Adapter_RegValueString_Set failed: ADL error %d", int32(r))
 	}
 	return nil
-}
-
-// cstr reads a NUL-terminated C string out of a byte buffer.
-func cstr(b []byte) string {
-	if i := bytesIndexZero(b); i >= 0 {
-		return string(b[:i])
-	}
-	return strings.ToValidUTF8(string(b), "")
-}
-
-func bytesIndexZero(b []byte) int {
-	for i, c := range b {
-		if c == 0 {
-			return i
-		}
-	}
-	return -1
 }
 
 // cstrBytes returns a NUL-terminated copy of s as a []byte whose &b[0] can be

@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -55,13 +56,15 @@ func newFSR4(index int) (*fsr4, error) {
 	if index < 0 {
 		sel = adapters[0]
 	} else {
+		found := false
 		for _, ad := range adapters {
 			if int(ad.Index) == index {
 				sel = ad
+				found = true
 				break
 			}
 		}
-		if sel.RegistryPath == "" {
+		if !found {
 			a.Close()
 			return nil, fmt.Errorf("adapter index %d not found among %d AMD adapter(s)", index, len(adapters))
 		}
@@ -94,18 +97,29 @@ func (f *fsr4) currentDLL() (string, error) {
 	path := registryClassRoot + `\` + f.RegistryPath + `\` + regSubKeyUMD
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE)
 	if err != nil {
-		return "", nil // key/value absent means no override configured
+		if errors.Is(err, registry.ErrNotExist) {
+			return "", nil // UMD key absent means no override configured
+		}
+		return "", fmt.Errorf("open %s: %w", path, err)
 	}
 	defer key.Close()
 
-	if val, _, err := key.GetStringValue(regValueFsrDll); err == nil {
+	val, _, err := key.GetStringValue(regValueFsrDll)
+	switch {
+	case err == nil:
 		return val, nil
-	}
-	// Fallback: some drivers persist the path as REG_BINARY UTF-16.
-	if raw, _, err := key.GetBinaryValue(regValueFsrDll); err == nil && len(raw) > 0 {
+	case errors.Is(err, registry.ErrNotExist):
+		return "", nil // value absent means no override configured
+	case errors.Is(err, registry.ErrUnexpectedType):
+		// Some drivers persist the path as REG_BINARY UTF-16.
+		raw, _, err := key.GetBinaryValue(regValueFsrDll)
+		if err != nil {
+			return "", fmt.Errorf("read %s (binary): %w", regValueFsrDll, err)
+		}
 		return decodeUTF16(raw), nil
+	default:
+		return "", fmt.Errorf("read %s: %w", regValueFsrDll, err)
 	}
-	return "", nil
 }
 
 // setOverride writes the override DLL path through ADL.
@@ -123,7 +137,7 @@ func (f *fsr4) status() (*status, error) {
 	if err != nil {
 		return nil, err
 	}
-	usingDefault := cur == "" || stringsEqualFold(cur, defDLL)
+	usingDefault := cur == "" || strings.EqualFold(cur, defDLL)
 
 	s := &status{
 		Adapter:      f.adapter,
@@ -186,67 +200,5 @@ func fileVersion(path string) (string, error) {
 	if ffi == nil {
 		return "", errors.New("VerQueryValue returned no fixed info")
 	}
-	return fmt.Sprintf("%d.%d.%d.%d",
-		(ffi.FileVersionMS>>16)&0xFFFF,
-		(ffi.FileVersionMS>>0)&0xFFFF,
-		(ffi.FileVersionLS>>16)&0xFFFF,
-		(ffi.FileVersionLS>>0)&0xFFFF,
-	), nil
-}
-
-// fsrLabel maps an amdxcffx64.dll file version to a friendly FSR version, as
-// observed in shipping AMD driver packages.
-func fsrLabel(version string) string {
-	switch version {
-	case "1.0.0.38222", "1.0.0.38733", "1.0.0.39037":
-		return "FSR 4.0.0 Preview"
-	case "1.0.0.39849":
-		return "FSR 4.0.0"
-	case "1.0.0.40394":
-		return "FSR 4.0.1"
-	case "1.0.2.44374":
-		return "FSR 4.0.2"
-	case "2.1.0.551":
-		return "FSR 4.0.3"
-	case "2.1.0.968", "2.2.0.1328", "2.2.0.0":
-		return "FSR 4.1.0"
-	case "2.3.0.2740", "2.3.0.2913", "2.3.0.0":
-		return "FSR 4.1.1"
-	default:
-		return "FSR ?"
-	}
-}
-
-// decodeUTF16 decodes a little-endian UTF-16 byte slice to a string, trimming
-// trailing NULs.
-func decodeUTF16(b []byte) string {
-	if len(b)%2 != 0 {
-		b = b[:len(b)-1]
-	}
-	u16 := make([]uint16, len(b)/2)
-	for i := range u16 {
-		u16[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
-	}
-	s := windows.UTF16ToString(u16)
-	return s
-}
-
-// stringsEqualFold compares two paths case-insensitively.
-func stringsEqualFold(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := 0; i < len(a); i++ {
-		ca, cb := a[i], b[i]
-		if 'A' <= ca && ca <= 'Z' {
-			ca += 32
-		}
-		if 'A' <= cb && cb <= 'Z' {
-			cb += 32
-		}
-		if ca != cb {
-			return false
-		}
-	}
-	return true
+	return formatFileVersion(ffi.FileVersionMS, ffi.FileVersionLS), nil
 }

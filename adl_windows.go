@@ -124,7 +124,7 @@ func newADL() (*adl, error) {
 // ucrt-backed callback are freed by atiadlxx's matching ucrt free.
 func (a *adl) Close() {
 	if a.context != 0 {
-		a.destroy.Call(a.context)
+		_, _, _ = a.destroy.Call(a.context)
 		a.context = 0
 	}
 }

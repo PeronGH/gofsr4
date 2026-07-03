@@ -1,11 +1,9 @@
 version: "2"
 
-# Most of the code sits behind //go:build windows, so lint for Windows too:
-#   golangci-lint run
-#   GOOS=windows golangci-lint run
-run:
-  build-tags:
-    - windows
+# Most of the code sits behind //go:build windows. GOOS selects those files, so
+# lint both targets:
+#   golangci-lint run                 # host build
+#   GOOS=windows golangci-lint run    # the //go:build windows code
 
 linters:
   enable:

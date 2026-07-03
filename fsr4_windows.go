@@ -102,7 +102,7 @@ func (f *fsr4) currentDLL() (string, error) {
 		}
 		return "", fmt.Errorf("open %s: %w", path, err)
 	}
-	defer key.Close()
+	defer func() { _ = key.Close() }()
 
 	val, _, err := key.GetStringValue(regValueFsrDll)
 	switch {

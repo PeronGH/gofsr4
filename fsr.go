@@ -1,3 +1,5 @@
+// Command gofsr4 manages the global AMD FSR 4 (ML Redstone) DLL override by
+// driving the AMD Display Library (ADL) directly.
 package main
 
 import (
